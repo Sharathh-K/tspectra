@@ -4,7 +4,9 @@ import { geometry } from '../src/layers/geometry.js';
 
 const fixture = JSON.parse(readFileSync(new URL('../public/mock/risk.json', import.meta.url)));
 const { cells } = geometry(fixture);
-const flagged = cells.filter(cell => cell.label === 1);
+const flagged = cells.filter(cell => cell.probability !== null && cell.probability >= fixture.threshold);
+const summary = flagged.length + ' predicted flagged pixels · ' +
+  (flagged.length * fixture.pixel_area_m2 / 4046.8564224).toFixed(2) + ' acres';
 const coordinate = cell => cell.center[1].toFixed(6) + '° N, ' + cell.center[0].toFixed(6) + '° E';
 const frame = page => page.evaluate(() => new Promise(resolve =>
   requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -15,7 +17,7 @@ test('renders the field, picks real cells, and updates map controls', async ({pa
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
   await page.goto('/');
   await expect(page).toHaveTitle('TerraSpectra · Field monitor');
-  await expect(page.getByText('21 flagged pixels · 4.67 acres')).toBeVisible();
+  await expect(page.getByText(summary)).toBeVisible();
   await expect(page.getByText('67 × 67')).toBeVisible();
   const map = page.getByRole('region', {name:'Interactive farm map'});
   const canvas = map.locator('canvas').first();
@@ -32,6 +34,10 @@ test('renders the field, picks real cells, and updates map controls', async ({pa
   await page.getByRole('button', {name:'Next flagged pixel'}).click();
   const next = flagged.find(cell => cell.id > Number(row) * fixture.width + Number(col)) ?? flagged[0];
   await expect(page.locator('aside [aria-live]')).toContainText(coordinate(next));
+  await page.getByRole('button', {name:/^Zone 1 /}).click();
+  await expect(page.locator('aside [aria-live]')).toContainText('Predicted Stressed');
+  await expect(page.locator('aside [aria-live]')).toContainText('Stress probability');
+  await expect(page.locator('aside [aria-live]')).toContainText('Synthetic truth');
   const readMap = async () => { await frame(page); return canvas.screenshot(); };
   for (const label of ['Stress grid','Spectral composite','Farm boundary']) {
     const box = page.getByRole('checkbox', {name:label});
@@ -60,7 +66,7 @@ test('recovers from an unavailable scene when Retry succeeds', async ({page}) =>
   await page.goto('/');
   await expect(page.getByRole('alert')).toContainText('503');
   await page.getByRole('button', {name:'Retry'}).click();
-  await expect(page.getByText('21 flagged pixels · 4.67 acres')).toBeVisible();
+  await expect(page.getByText(summary)).toBeVisible();
 });
 
 test('uses clean text, navigates field sections and remembers the selected theme', async ({page}, info) => {
@@ -94,6 +100,8 @@ test('uses clean text, navigates field sections and remembers the selected theme
     await expect(page.getByRole('heading', {level:1, name:label, exact:true})).toBeVisible();
     await expect(page.locator('aside section:visible')).toHaveCount(id === 'field-map' ? 3 : 1);
     await expect(page.getByRole('region', {name:'Interactive farm map'})).toHaveCount(id === 'field-summary' ? 0 : 1);
+    if (id === 'field-summary')
+      await expect(page.getByRole('list', {name:'Probability histogram'}).getByRole('listitem')).toHaveCount(10);
     if (await menu.isVisible()) await expect(menu).toHaveAttribute('aria-expanded','false');
     await openMenu();
     await expect(nav.getByRole('link', {name:label, exact:true})).toHaveAttribute('aria-current','page');

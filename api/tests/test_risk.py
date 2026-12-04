@@ -15,6 +15,9 @@ ROOT = Path(__file__).resolve().parents[2]
 class RiskAPI(unittest.IsolatedAsyncioTestCase):
     async def test_dashboard_contract(self):
         fixture = json.loads((ROOT / "dashboard/public/mock/risk.json").read_bytes())
+        self.assertEqual(len(fixture["probabilities"]), fixture["width"] * fixture["height"])
+        self.assertEqual(fixture["model"]["name"], "HybridSNMock")
+        self.assertTrue(all(p is None or 0 <= p <= 1 for p in fixture["probabilities"]))
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             for path in ("/risk", "/risk?date=" + fixture["date"]):
                 response = await client.get(path)

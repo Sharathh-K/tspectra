@@ -1,7 +1,14 @@
 from datetime import date as Date
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
+
+Probability = Annotated[float, Field(ge=0, le=1)]
+
+
+class ModelInfo(BaseModel):
+    name: str
+    trained_on: str
 
 
 class RiskScene(BaseModel):
@@ -17,3 +24,15 @@ class RiskScene(BaseModel):
     corners: list[tuple[float, float]]
     labels: list[Literal[0, 1]]
     image: str
+    probabilities: list[Probability | None]
+    threshold: Probability
+    model: ModelInfo
+
+    @model_validator(mode="after")
+    def check_grid(self):
+        size = self.width * self.height
+        if min(self.width, self.height) < 1 or len(self.labels) != size or len(self.probabilities) != size:
+            raise ValueError("Expected one label and probability per pixel.")
+        if len(self.corners) != (self.width + 1) * (self.height + 1):
+            raise ValueError("Incomplete corner grid.")
+        return self

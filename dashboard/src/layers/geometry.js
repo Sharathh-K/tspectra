@@ -7,7 +7,7 @@ export function geometry(scene) {
     const polygon = [corner(row, col), corner(row, col + 1),
       corner(row + 1, col + 1), corner(row + 1, col)];
     const center = [0, 1].map(axis => polygon.reduce((n, p) => n + p[axis], 0) / 4);
-    return { id, row, col, label, polygon, center };
+    return { id, row, col, label, probability: scene.probabilities[id], polygon, center };
   });
   return { boundary, cells };
 }
