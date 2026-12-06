@@ -9,7 +9,7 @@ from .models import restore_model
 
 
 def select_bands(src, checkpoint):
-    waves = np.fromstring(src.tags()["wavelengths_nm"], sep=",")
+    waves = raster_wavelengths(src)
     expected = checkpoint["wavelengths_nm"].numpy()
     matches = np.isclose(expected[:, None], waves, atol=0.0051, rtol=0)
     if waves.size != src.count or not (matches.sum(axis=1) == 1).all():
@@ -20,15 +20,26 @@ def select_bands(src, checkpoint):
     return indices
 
 
-def features(src, window, bands, checkpoint):
+def raster_wavelengths(src):
+    waves = np.fromstring(src.tags().get("wavelengths_nm", ""), sep=",")
+    if waves.size != src.count or not np.isfinite(waves).all():
+        raise ValueError("The raster must have one wavelength_nm value per band in its wavelengths_nm tag.")
+    return waves
+
+
+def read_spectra(src, window, bands):
     raw = src.read(window=window, masked=True)
     values = raw.data.transpose(1, 2, 0)
     valid = (~np.ma.getmaskarray(raw).any(axis=0)
              & np.isfinite(values).all(axis=-1)
              & ((values >= 0) & (values <= 1)).all(axis=-1)
              & (values > 0).any(axis=-1))
+    return values[valid][:, bands].astype(np.float64), valid
+
+
+def features(src, window, bands, checkpoint):
+    spectra, valid = read_spectra(src, window, bands)
     scores = np.zeros((*valid.shape, checkpoint["n_bands"]), dtype=np.float32)
-    spectra = values[valid][:, bands].astype(np.float64)
     scaled = (spectra - checkpoint["band_mean"].numpy()) / checkpoint["band_scale"].numpy()
     projected = (scaled - checkpoint["pca_mean"].numpy()) @ checkpoint["pca_components"].numpy().T
     scores[valid] = projected / checkpoint["pca_scale"].numpy()
@@ -82,8 +93,9 @@ def predict_core(src, core, bands, model, checkpoint, batch_size):
     return probabilities(padded, valid[r:r + core.height, c:c + core.width], model, patch, batch_size)
 
 
-def tile_predict(scene_path, checkpoint, tile_size=(22, 23), batch_size=64):
-    model = restore_model(checkpoint)
+def tile_predict(scene_path, checkpoint, tile_size=(22, 23), batch_size=64, *, model=None):
+    if model is None:
+        model = restore_model(checkpoint)
     with rasterio.open(scene_path) as src:
         bands = select_bands(src, checkpoint)
         result = np.empty(src.shape, dtype=np.float32)
@@ -92,12 +104,14 @@ def tile_predict(scene_path, checkpoint, tile_size=(22, 23), batch_size=64):
     return result
 
 
-def full_predict(scene_path, checkpoint, batch_size=64):
+def full_predict(scene_path, checkpoint, batch_size=64, *, window=None):
     model = restore_model(checkpoint)
     patch = checkpoint["patch"]
     r = patch // 2
     with rasterio.open(scene_path) as src:
-        scores, valid = features(src, Window(0, 0, src.width, src.height),
+        if window is None:
+            window = Window(0, 0, src.width, src.height)
+        scores, valid = features(src, window,
                                  select_bands(src, checkpoint), checkpoint)
     padded = np.pad(scores, ((r, r), (r, r), (0, 0)), mode="reflect")
     return probabilities(padded, valid, model, patch, batch_size)

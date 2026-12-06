@@ -1,4 +1,4 @@
-"""Export the georeferenced mock scene built by notebooks 02 and 03."""
+"""Read hyperspectral rasters and export dashboard risk scenes."""
 import base64
 import io
 import json
@@ -31,12 +31,24 @@ def load_cube(path):
     raise ValueError(f"Unsupported cube format {suffix}")
 
 
-def make_scene(probabilities, threshold):
-    with rasterio.open(MOCK / "mock_cube.tif") as src, rasterio.open(MOCK / "mock_labels.tif") as lab:
+def read_labels(src, path):
+    if path is None:
+        return [None] * (src.width * src.height)
+    with rasterio.open(path) as lab:
         if (src.shape, src.transform, src.crs) != (lab.shape, lab.transform, lab.crs):
             raise ValueError("Cube and label rasters must have identical georeferencing.")
-        if src.crs.to_epsg() != 32643:
-            raise ValueError("The mock field uses metre coordinates in UTM zone 43N.")
+        labels = lab.read(1, masked=True)
+        if not np.isin(labels.compressed(), [0, 1]).all():
+            raise ValueError("Expected binary stress labels.")
+        return labels.ravel().tolist()
+
+
+def make_scene(probabilities, threshold, *, raster=MOCK / "mock_cube.tif",
+               label_raster=MOCK / "mock_labels.tif", date=SCENE_DATE,
+               field="Mock farm", source="Synthetic stress labels", precision=None):
+    with rasterio.open(raster) as src:
+        if src.crs is None or not src.crs.is_projected:
+            raise ValueError("The raster must use a projected CRS to calculate pixel area.")
         height, width = src.shape
         if probabilities.shape != src.shape:
             raise ValueError("Probability grid must match the source raster.")
@@ -44,9 +56,11 @@ def make_scene(probabilities, threshold):
         if not ((probabilities[observed] >= 0) & (probabilities[observed] <= 1)).all():
             raise ValueError("Invalid probability value.")
         affine = src.transform
-        labels = lab.read(1)
-        if not np.isin(labels, [0, 1]).all():
-            raise ValueError("Expected binary mock stress labels.")
+        labels = read_labels(src, label_raster)
+        _, units_to_metres = src.crs.linear_units_factor
+        pixel_area = abs(affine.a * affine.e - affine.b * affine.d) * units_to_metres ** 2
+        if not np.isfinite(pixel_area) or pixel_area <= 0:
+            raise ValueError("The raster transform must have a positive pixel area.")
         # True pixel edges include the final row and column of vertices.
         rows, cols = np.indices((height + 1, width + 1))
         east, north = affine * (cols.ravel(), rows.ravel())
@@ -57,26 +71,31 @@ def make_scene(probabilities, threshold):
         # Stretch the near-infrared, red and green bands independently for display.
         indices = [int(np.abs(waves - nm).argmin()) + 1 for nm in (550, 820, 670)]
         rgb = src.read(indices).transpose(1, 2, 0)
-        lo, hi = np.percentile(rgb, [2, 98], axis=(0, 1))
-        rgb = np.clip((rgb - lo) / np.maximum(hi - lo, 1e-8), 0, 1)
+        if observed.any():
+            lo, hi = np.percentile(rgb[observed], [2, 98], axis=0)
+            rgb = np.clip((rgb - lo) / np.maximum(hi - lo, 1e-8), 0, 1)
+        rgb[~observed] = 0
+        values = probabilities[observed].tolist()
+        if precision is not None:
+            values = [round(value, precision) for value in values]
+        values = iter(values)
         image = io.BytesIO()
         Image.fromarray((rgb * 255).astype("uint8")).save(image, format="PNG")
         return {
-            "date": SCENE_DATE, "field": "Mock farm", "source": "Synthetic stress labels",
+            "date": date, "field": field, "source": source,
             "crs": "EPSG:4326", "source_crs": src.crs.to_string(),
             "width": width, "height": height, "band_count": src.count,
-            "pixel_area_m2": abs(affine.a * affine.e - affine.b * affine.d),
-            "corners": corners, "labels": labels.ravel().tolist(),
+            "pixel_area_m2": pixel_area,
+            "corners": corners, "labels": labels,
             "threshold": threshold,
             "model": {"name": "HybridSNMock", "trained_on": "Synthetic mock farm spectra"},
-            "probabilities": [round(float(v), 4) if ok else None
-                              for v, ok in zip(probabilities.flat, observed.flat)],
+            "probabilities": [next(values) if ok else None for ok in observed.flat],
             "image": "data:image/png;base64," + base64.b64encode(image.getvalue()).decode("ascii"),
         }
 
 
 def export_risk(probabilities, threshold):
-    payload = json.dumps(make_scene(probabilities, threshold), separators=(",", ":")) + "\n"
+    payload = json.dumps(make_scene(probabilities, threshold, precision=4), separators=(",", ":")) + "\n"
     for path in (MOCK / "mock_risk.json", ROOT / "dashboard/public/mock/risk.json"):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(payload, encoding="utf-8")

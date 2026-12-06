@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { acres, anomalies, isFlagged, ramp, summarize } from '../layers/risk';
 
 export default function Sidebar({ view, scene, grid, layers, toggle, selected, onSelect }) {
-  const {flagged, bins, hits, falseAlarms, misses, valid} = useMemo(
+  const {flagged, bins, hits, falseAlarms, misses, valid, labeled} = useMemo(
     () => summarize(grid.cells, scene.threshold), [grid, scene.threshold]);
   const zones = useMemo(() => anomalies(grid.cells, scene.width, scene.threshold, scene.pixel_area_m2),
     [grid, scene]);
@@ -17,7 +17,7 @@ export default function Sidebar({ view, scene, grid, layers, toggle, selected, o
       <div className="big">{percent.toFixed(2)}<small>%</small></div>
       <div className="meter"><span style={{width: percent+'%'}} /></div>
       <p>{flagged.length} predicted flagged pixels · {flaggedAcres.toFixed(2)} acres</p>
-      <p>Vs synthetic truth · {hits} true positives · {falseAlarms} false alarms · {misses} misses</p>
+      {labeled > 0 && <p>Vs synthetic truth · {hits} true positives · {falseAlarms} false alarms · {misses} misses</p>}
       <p>Flag threshold · {(100 * scene.threshold).toFixed(1)}%</p>
       <div className="risk-legend">Stress probability
         <div className="ramp" style={{background: 'linear-gradient(to right,' +
@@ -41,8 +41,10 @@ export default function Sidebar({ view, scene, grid, layers, toggle, selected, o
       {view === 'field-summary' && <dl className="coverage-counts">
         <div><dt>Predicted healthy pixels</dt><dd>{valid - flagged.length}</dd></div>
         <div><dt>Predicted stressed pixels</dt><dd>{flagged.length}</dd></div>
-        <div><dt>Total surveyed area</dt><dd>{(grid.cells.length * scene.pixel_area_m2 / 4046.8564).toFixed(2)} acres</dd></div>
+        <div><dt>Area with predictions</dt><dd>{acres(valid, scene.pixel_area_m2).toFixed(2)} acres</dd></div>
+        <div><dt>Raster footprint</dt><dd>{acres(grid.cells.length, scene.pixel_area_m2).toFixed(2)} acres</dd></div>
       </dl>}
+      {view === 'field-summary' && <p>Model training data · {scene.model.trained_on}</p>}
     </section>
     <section hidden={view !== 'field-map' && view !== 'map-layers'}><h2>Map layers</h2>
       {Object.entries({image:'Spectral composite',stress:'Stress grid',boundary:'Farm boundary'}).map(([key,label]) =>
@@ -51,10 +53,10 @@ export default function Sidebar({ view, scene, grid, layers, toggle, selected, o
     <section hidden={view !== 'field-map' && view !== 'pixel-inspector'}><h2>Pixel inspector</h2>
       {selected ? <div aria-live="polite"><strong className={isFlagged(selected.probability, scene.threshold) ? 'alert' : ''}>
         {selected.probability == null ? 'No prediction' : 'Predicted ' + (isFlagged(selected.probability, scene.threshold) ? 'Stressed' : 'Healthy')}</strong>
-        <p>Stress probability · {selected.probability == null ? 'No data' : (100 * selected.probability).toFixed(2) + '%'}<br/>
-          Synthetic truth · {selected.label ? 'Stressed' : 'Healthy'}</p>
+        <p>Stress probability · {selected.probability == null ? 'No data' : (100 * selected.probability).toFixed(2) + '%'}
+          {selected.label != null && <><br/>Synthetic truth · {selected.label ? 'Stressed' : 'Healthy'}</>}</p>
         <p>Row {selected.row} · Column {selected.col}<br/>{selected.center[1].toFixed(6)}° N, {selected.center[0].toFixed(6)}° E</p></div>
-        : <p>Select a cell on the map to inspect its prediction, synthetic truth and coordinates.</p>}
+        : <p>Select a cell on the map to inspect its prediction and coordinates.</p>}
       {next && <button className="inspect" onClick={() => onSelect(next)}>{selected ? 'Next flagged pixel' : 'Inspect flagged pixel'}</button>}
     </section>
   </aside>;

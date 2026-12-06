@@ -1,15 +1,24 @@
 import json
+import os
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 import numpy as np
 import rasterio
+from rasterio.transform import Affine
 from rasterio.warp import transform
+from rasterio.windows import Window
 
 from api.main import app, SCENE
+from terraspectra.models import load_hybridsn_mock
+from terraspectra.preprocess import full_predict
 
 ROOT = Path(__file__).resolve().parents[2]
+MOCK = ROOT / "data/mock"
+WEIGHTS = ROOT / "models/hybridsn_mock.pt"
 
 
 class RiskAPI(unittest.IsolatedAsyncioTestCase):
@@ -25,6 +34,74 @@ class RiskAPI(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.json(), fixture)
             self.assertEqual((await client.get("/risk?date=2000-01-01")).status_code, 404)
             self.assertEqual((await client.get("/risk?date=invalid")).status_code, 422)
+
+    async def test_demo_timeline_preserves_grid_and_changes_acreage(self):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            catalog = (await client.get("/acquisitions")).json()
+            self.assertEqual([item["date"] for item in catalog], ["2026-11-06", "2026-11-10", "2026-11-13"])
+            self.assertTrue(all(item["demo"] for item in catalog))
+            latest = (await client.get("/risk")).json()
+            acres = []
+            for acquisition in catalog:
+                response = await client.get("/risk", params={"date": acquisition["date"]})
+                self.assertEqual(response.status_code, 200)
+                scene = response.json()
+                self.assertEqual(scene["field"], latest["field"])
+                self.assertEqual(scene["corners"], latest["corners"])
+                flagged = sum(p is not None and p >= scene["threshold"] for p in scene["probabilities"])
+                acres.append(round(flagged * scene["pixel_area_m2"] / 4046.8564224, 2))
+            self.assertEqual(acres, [11.34, 16.23, 19.35])
+
+    @unittest.skipUnless(WEIGHTS.exists() and (MOCK / "mock_cube.tif").exists(),
+                         "Regenerate the GeoTIFF and trained checkpoint with notebooks 02–06.")
+    async def test_live_risk_matches_whole_raster_model(self):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get("/risk/inference")
+            self.assertEqual(response.status_code, 200, response.text[:200])
+            self.assertEqual((await client.get("/risk/inference?date=2000-01-01")).status_code, 404)
+        scene = response.json()
+        _, checkpoint = load_hybridsn_mock(WEIGHTS)
+        reference = full_predict(MOCK / "mock_cube.tif", checkpoint)
+        predicted = np.array(scene["probabilities"]).reshape(reference.shape)
+        np.testing.assert_allclose(predicted, reference, atol=1e-5, rtol=0)
+        fixture = json.loads(SCENE.read_bytes())
+        self.assertEqual(scene["corners"], fixture["corners"])
+        self.assertEqual(scene["labels"], fixture["labels"])
+        self.assertEqual(scene["pixel_area_m2"], 900)
+
+    @unittest.skipUnless(WEIGHTS.exists() and (MOCK / "mock_cube.tif").exists(),
+                         "Regenerate the GeoTIFF and trained checkpoint with notebooks 02–06.")
+    async def test_registered_raster_with_nodata_and_no_truth_labels(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            catalog = path / "manifest.json"
+            catalog.write_text(json.dumps({"field": "Registration test", "rasters": {"2026-08-01": "field.tif"}}))
+            affine = Affine(30, 2, 990000, 1, -20, 190000)
+            with rasterio.open(MOCK / "mock_cube.tif") as src:
+                profile = src.profile.copy()
+                profile.update(width=6, height=5, crs="EPSG:2263", transform=affine)
+                raw = src.read(window=Window(0, 0, 6, 5))
+                raw[:, 0, 0] = np.nan
+                tags = src.tags()
+            with rasterio.open(path / "field.tif", "w", **profile) as dst:
+                dst.update_tags(**tags)
+                dst.write(raw)
+            with patch.dict(os.environ, {"TERRASPECTRA_ACQUISITIONS": str(catalog)}):
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                    acquisitions = await client.get("/acquisitions?source=inference")
+                    self.assertEqual(acquisitions.json(), [{"date": "2026-08-01", "demo": False}])
+                    response = await client.get("/risk/inference")
+                    self.assertEqual(response.status_code, 200, response.text[:200])
+                    self.assertEqual((await client.get("/risk")).json()["date"], "2026-11-13")
+        scene = response.json()
+        self.assertEqual(scene["field"], "Registration test")
+        self.assertEqual(scene["labels"], [None] * 30)
+        self.assertIsNone(scene["probabilities"][0])
+        self.assertTrue(all(p is not None for p in scene["probabilities"][1:]))
+        self.assertAlmostEqual(scene["pixel_area_m2"], 602 * (1200 / 3937) ** 2, places=6)
+        east, north = transform("EPSG:4326", "EPSG:2263", *np.asarray(scene["corners"]).T)
+        rows, cols = np.indices((6, 7))
+        np.testing.assert_allclose((east, north), affine @ (cols.ravel(), rows.ravel()), atol=0.001, rtol=0)
 
 
 class RasterAlignment(unittest.TestCase):

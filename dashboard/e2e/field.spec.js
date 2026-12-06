@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { geometry } from '../src/layers/geometry.js';
+import { acres, anomalies, summarize } from '../src/layers/risk.js';
 
 const fixture = JSON.parse(readFileSync(new URL('../public/mock/risk.json', import.meta.url)));
 const { cells } = geometry(fixture);
@@ -10,6 +11,7 @@ const summary = flagged.length + ' predicted flagged pixels · ' +
 const coordinate = cell => cell.center[1].toFixed(6) + '° N, ' + cell.center[0].toFixed(6) + '° E';
 const frame = page => page.evaluate(() => new Promise(resolve =>
   requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+const sceneRoute = /\/(api\/risk(?:\/inference)?|mock\/risk\.json)$/;
 
 test('renders the field, picks real cells, and updates map controls', async ({page}, info) => {
   const errors = [];
@@ -58,7 +60,7 @@ test('renders the field, picks real cells, and updates map controls', async ({pa
 
 test('recovers from an unavailable scene when Retry succeeds', async ({page}) => {
   let first = true;
-  await page.route(/\/(api\/risk|mock\/risk\.json)$/, route => {
+  await page.route(sceneRoute, route => {
     if (!first) return route.continue();
     first = false;
     return route.fulfill({status:503, body:'Unavailable'});
@@ -67,6 +69,47 @@ test('recovers from an unavailable scene when Retry succeeds', async ({page}) =>
   await expect(page.getByRole('alert')).toContainText('503');
   await page.getByRole('button', {name:'Retry'}).click();
   await expect(page.getByText(summary)).toBeVisible();
+});
+
+test('switches the rendered heatmap, acreage and stress zones across three dates', async ({page}) => {
+  const initial = page.waitForResponse(response => sceneRoute.test(new URL(response.url()).pathname)
+    && response.ok());
+  await page.goto('/');
+  const response = await initial;
+  if (process.env.DASHBOARD_TEST_SOURCE === 'inference') {
+    expect(new URL(response.url()).pathname).toBe('/api/risk/inference');
+  }
+  await expect(page.getByText('Synthetic demo data')).toBeVisible();
+  const timeline = page.getByRole('region', {name:'Field timeline'});
+  const slider = timeline.getByRole('slider', {name:'Acquisition date'});
+  await expect(slider).toHaveAttribute('aria-valuetext', '13 Nov 2026');
+  await expect(page.getByText(summary)).toBeVisible();
+  const canvas = page.getByRole('region', {name:'Interactive farm map'}).locator('canvas').first();
+  await frame(page);
+  let previousMap = await canvas.screenshot();
+
+  for (const [key, date, label] of [['Home', '2026-11-06', '6 Nov 2026'],
+    ['ArrowRight', '2026-11-10', '10 Nov 2026']]) {
+    const changed = page.waitForResponse(res => res.ok() &&
+      (res.url().endsWith('?date=' + date) || res.url().endsWith('risk-' + date + '.json')));
+    await slider.press(key);
+    const scene = await (await changed).json();
+    expect(scene.date).toBe(date);
+    expect(scene.field).toBe(fixture.field);
+    expect(scene.corners).toEqual(fixture.corners);
+    const {cells: datedCells} = geometry(scene);
+    const {flagged: datedFlags} = summarize(datedCells, scene.threshold);
+    const zones = anomalies(datedCells, scene.width, scene.threshold, scene.pixel_area_m2);
+    await expect(timeline.locator('time')).toHaveText(label);
+    await expect(page.getByText(`${datedFlags.length} predicted flagged pixels · ${acres(datedFlags.length,
+      scene.pixel_area_m2).toFixed(2)} acres`)).toBeVisible();
+    const zoneButtons = page.getByRole('group', {name:'Flagged zones'}).getByRole('button');
+    await expect(zoneButtons).toHaveCount(zones.length);
+    await expect(zoneButtons.first()).toContainText(`${zones[0].count} pixels · ${zones[0].acres.toFixed(2)} acres`);
+    await expect(page.getByText(summary)).toHaveCount(0);
+    await expect.poll(async () => { await frame(page); return (await canvas.screenshot()).equals(previousMap); }).toBe(false);
+    previousMap = await canvas.screenshot();
+  }
 });
 
 test('uses clean text, navigates field sections and remembers the selected theme', async ({page}, info) => {

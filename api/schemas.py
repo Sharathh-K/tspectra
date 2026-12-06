@@ -1,4 +1,5 @@
 from datetime import date as Date
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -11,6 +12,16 @@ class ModelInfo(BaseModel):
     trained_on: str
 
 
+class Acquisition(BaseModel):
+    date: Date
+    demo: bool
+
+
+class RasterCatalog(BaseModel):
+    field: Annotated[str, Field(min_length=1)]
+    rasters: Annotated[dict[Date, Path], Field(min_length=1)]
+
+
 class RiskScene(BaseModel):
     date: Date
     field: str
@@ -20,9 +31,9 @@ class RiskScene(BaseModel):
     width: int
     height: int
     band_count: int
-    pixel_area_m2: float
+    pixel_area_m2: Annotated[float, Field(gt=0, allow_inf_nan=False)]
     corners: list[tuple[float, float]]
-    labels: list[Literal[0, 1]]
+    labels: list[Literal[0, 1] | None]
     image: str
     probabilities: list[Probability | None]
     threshold: Probability

@@ -3,18 +3,19 @@ export const acres = (count, area) => count * area / 4046.8564224;
 
 export function summarize(cells, threshold) {
   const flagged = [], bins = Array(10).fill(0);
-  let hits = 0, falseAlarms = 0, misses = 0, valid = 0;
+  let hits = 0, falseAlarms = 0, misses = 0, valid = 0, labeled = 0;
   for (const cell of cells) {
     if (cell.probability == null) continue;
     valid++;
+    if (cell.label != null) labeled++;
     bins[Math.min(9, Math.floor(cell.probability * 10))]++;
     if (isFlagged(cell.probability, threshold)) {
       flagged.push(cell);
-      if (cell.label) hits++;
-      else falseAlarms++;
-    } else if (cell.label) misses++;
+      if (cell.label === 1) hits++;
+      else if (cell.label === 0) falseAlarms++;
+    } else if (cell.label === 1) misses++;
   }
-  return {flagged, bins, hits, falseAlarms, misses, valid};
+  return {flagged, bins, hits, falseAlarms, misses, valid, labeled};
 }
 
 export function anomalies(cells, width, threshold, area) {

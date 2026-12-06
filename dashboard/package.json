@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "node --test",
     "dev:api": "vite --mode api",
+    "dev:inference": "vite --mode inference",
     "test:e2e": "playwright test"
   },
   "dependencies": {

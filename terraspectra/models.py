@@ -41,6 +41,32 @@ class HybridSNMock(nn.Module):
         return x
 
 
+class SpectralTransformer(nn.Module):
+    def __init__(self, wavelengths_nm, width=32, heads=4):
+        super().__init__()
+        wave = torch.as_tensor(wavelengths_nm, dtype=torch.float32)
+        assert wave.ndim == 1 and torch.all(torch.diff(wave) > 0)
+        positions = 2 * (wave - wave.min()) / (wave.max() - wave.min()) - 1
+        self.register_buffer("positions", positions)
+        self.embedding = nn.Linear(2, width)
+        block = nn.TransformerEncoderLayer(
+            d_model=width, nhead=heads, dim_feedforward=2 * width,
+            dropout=0.1, activation="gelu", batch_first=True,
+        )
+        self.encoder = nn.TransformerEncoder(block, num_layers=1, enable_nested_tensor=False)
+        self.classifier = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, 1))
+
+    def tokens(self, spectrum):
+        if spectrum.ndim != 2 or spectrum.shape[1] != len(self.positions):
+            raise ValueError("Expected one reflectance value per retained wavelength.")
+        pairs = torch.stack((spectrum, self.positions.expand_as(spectrum)), dim=-1)
+        return self.embedding(pairs)
+
+    def forward(self, spectrum):
+        features = self.encoder(self.tokens(spectrum))
+        return self.classifier(features.mean(dim=1)).squeeze(-1)
+
+
 def restore_model(checkpoint):
     torch.set_num_threads(min(4, torch.get_num_threads()))
     model = HybridSNMock(checkpoint["n_bands"], checkpoint["patch"])

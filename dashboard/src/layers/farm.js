@@ -8,7 +8,7 @@ export function farmLayers(scene, grid, layers, selected, onSelect) {
       visible: layers.image }),
     new PolygonLayer({ id: 'stress-cells', data: grid.cells, getPolygon: d => d.polygon,
       getFillColor: d => layers.stress ? riskColor(d.probability) : [0, 0, 0, 1],
-      updateTriggers: { getFillColor: [layers.stress], getElevation: [layers.stress] },
+      updateTriggers: { getFillColor: [layers.stress], getElevation: [layers.stress, scene.threshold] },
       extruded: layers.stress, getElevation: d => layers.stress && isFlagged(d.probability, scene.threshold) ? 16 : 0,
       stroked: false, pickable: true, onClick: info => onSelect(info.object ?? null) }),
     new PathLayer({ id: 'field-boundary', visible: layers.boundary, data: [[...grid.boundary, nw]],
