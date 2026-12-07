@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { modelOptions } from './api/risk';
 import { useRiskData } from './hooks/useRiskData';
 import { geometry } from './layers/geometry';
 import FieldMap from './components/FieldMap';
@@ -23,12 +24,15 @@ function App() {
     window.addEventListener('hashchange', navigate);
     return () => window.removeEventListener('hashchange', navigate);
   }, []);
-  const { scene, error, retry, ...timeline } = useRiskData();
+  const { scene, error, retry, model, selectModel, acquisitions, date, selectDate } = useRiskData();
   const grid = useMemo(() => scene && geometry(scene), [scene]);
   const [layers, setLayers] = useState({image:true, stress:true, boundary:true});
   const [selection, setSelection] = useState(null);
-  const selected = selection?.scene === scene ? selection.cell : null;
-  const onSelect = useCallback(cell => setSelection({scene, cell}), [scene]);
+  const sceneDate = scene?.date;
+  const selected = selection && selection.date === sceneDate ? grid.cells[selection.id] ?? null : null;
+  const onSelect = useCallback(cell => setSelection(cell ? {date:sceneDate, id:cell.id} : null), [sceneDate]);
+  const activeModel = scene?.model.name;
+  const modelPending = activeModel !== modelOptions[model];
 
   return <div className="app-shell">
     <Navigation active={view} ready={Boolean(scene)}/>
@@ -36,14 +40,28 @@ function App() {
       <div className="heading">
         <div><div className="kicker">FIELD OPERATIONS</div><h1 id="view-heading" tabIndex={-1}>{title}</h1></div>
       </div>
-      <Timeline {...timeline} {...{scene, error}}/>
+      <Timeline {...{acquisitions, date, scene, error}} selectDate={value => {
+        if (value !== date) setSelection(null);
+        selectDate(value);
+      }}/>
       {error && <p className="scene-error" role="alert">{error} <button onClick={retry}>Retry</button></p>}
-      {!scene && !error && !timeline.date && <p role="status">Loading field…</p>}
+      {!scene && !error && !date && <p role="status">Loading field…</p>}
       {scene && <>
           <div className="workspace" data-view={view}>
             <section className="map-card" hidden={view === 'field-summary'} aria-label="Field map">
               <div className="map-heading">
                 <div><div className="kicker">FIELD MAP</div><h2>{scene.field}</h2></div>
+                <div className="model-control">
+                  <label htmlFor="field-model">Model</label>
+                  <select id="field-model" value={model} onChange={event => selectModel(event.target.value)}
+                    aria-describedby={modelPending ? 'model-status' : undefined}>
+                    {Object.entries(modelOptions).map(([value, label]) =>
+                      <option key={value} value={value}>{label}</option>)}
+                  </select>
+                  {modelPending && <p id="model-status" role="status">
+                    {error ? `Showing ${activeModel}` : `Loading ${modelOptions[model]}… Showing ${activeModel}`}
+                  </p>}
+                </div>
               </div>
               <FieldMap key={grid.boundary.flat().join(',')} {...{scene, grid, layers, selected, onSelect}}/>
             </section>

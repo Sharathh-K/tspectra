@@ -1,6 +1,6 @@
 ﻿# TerraSpectra
 
-TerraSpectra is a hyperspectral crop-stress demo. The mock SpectralTransformer scores each pixel using its own spectrum. FastAPI loads `models/spectral_transformer_mock.pt` and returns WGS 84 pixel geometry and stress probabilities. The React dashboard also ships with predictions from that checkpoint for three synthetic acquisitions of the same field.
+TerraSpectra is a hyperspectral crop-stress demo. The default SpectralTransformer scores each pixel using its own spectrum. Switch to HybridSN in the Field Map to compare predictions from a model that uses neighbouring pixels. FastAPI returns WGS 84 pixel geometry and stress probabilities, and the dashboard ships with both models' predictions for three synthetic acquisitions of the same field.
 
 ## Status and roadmap
 
@@ -47,7 +47,7 @@ The three demo dates derive from one synthetic stress spot. Both crop-stress che
 
 ## Reproduce from a clean clone
 
-Use Python 3.14 and Node.js 22.12 or later. Start in the repository root. The default dashboard and demo API can use the included fixtures immediately. To regenerate the mock artifacts, run 02 (raster), 03 (HDF5), 04 (PCA), 06 (HybridSN), 09 (spectral transformer) and 11 (HybridSN tiling and SpectralTransformer export) in that order. Notebook 11 exports the latest risk scene, and `python -m terraspectra.demo` regenerates the two earlier dates. The commands write executed notebook copies to a temporary directory while each kernel runs beside its source notebook.
+Use Python 3.14 and Node.js 22.12 or later. Start in the repository root. The default dashboard and demo API can use the included fixtures immediately. To regenerate the mock artifacts, run 02 (raster), 03 (HDF5), 04 (PCA), 06 (HybridSN), 09 (spectral transformer) and 11 (HybridSN tiling and SpectralTransformer export) in that order. Notebook 11 exports the latest SpectralTransformer scene, and `python -m terraspectra.demo` regenerates the two earlier dates and the three HybridSN comparison fixtures. The commands write executed notebook copies to a temporary directory while each kernel runs beside its source notebook.
 
 ### PowerShell
 
@@ -98,14 +98,14 @@ npm ci
 npm run dev:inference
 ```
 
-Open the Vite URL. In `dev:inference` mode, each date selection calls FastAPI for live SpectralTransformer predictions. This mode requires the checkpoint and acquisition GeoTIFFs. Use `npm run dev` for the bundled demo or `npm run dev:api` for precomputed scenes served by FastAPI. Vite proxies `/api` to port 8000. Set `TERRASPECTRA_API_ORIGIN` for a different local API origin. Use `npm run build` for the standalone production bundle, or `npm run build -- --mode inference` and serve FastAPI under the same origin at `/api` for live inference. For verification, run `npm test` and `npm run test:e2e` with Chrome installed. Satellite context is optional and uses a URL-restricted public `VITE_MAPBOX_TOKEN` in `dashboard/.env`.
+Open the Vite URL. In `dev:inference` mode, FastAPI runs the selected model on the selected acquisition. This mode requires the model checkpoints and acquisition GeoTIFFs. Use `npm run dev` for the bundled demo or `npm run dev:api` for precomputed scenes served by FastAPI. Vite proxies `/api` to port 8000. Set `TERRASPECTRA_API_ORIGIN` for a different local API origin. Use `npm run build` for the standalone production bundle, or `npm run build -- --mode inference` and serve FastAPI under the same origin at `/api` for live inference. For verification, run `npm test` and `npm run test:e2e` with Chrome installed. Satellite context is optional and uses a URL-restricted public `VITE_MAPBOX_TOKEN` in `dashboard/.env`.
 
-The timeline updates the heatmap, acreage, and flagged zones together. The inspector shows each pixel's coordinates, prediction, and synthetic truth when labels are available. The field summary includes a ten-bin histogram, area with predictions, and the raster footprint. Selecting a zone inspects its highest-probability pixel.
+The **Model** dropdown keeps the acquisition date and inspected pixel when you switch models. The heatmap, acreage, flagged zones, and inspector update together. The synthetic labels let you compare each model's true positives, false alarms, and misses. On November 13, SpectralTransformer flagged 21 pixels and HybridSN flagged 87, including 66 false alarms. Selecting a zone inspects its highest-probability pixel.
 
 ## Raster API
 
 - `GET /acquisitions` lists the demo dates. `GET /acquisitions?source=inference` lists the dates available for inference.
-- `GET /risk` returns the latest precomputed SpectralTransformer scene. Use `GET /risk?date=2026-11-06` for a specific demo date.
-- `GET /risk/inference` runs the SpectralTransformer on the latest registered GeoTIFF. Pass `?date=2026-11-06` to select an acquisition. The model uses the checkpoint's wavelengths, band means and scales, and the sigmoid of its saved logit threshold. The response uses row-major probabilities and labels, WGS 84 pixel corners, projected pixel area in square metres, and a spectral composite. Missing predictions and unavailable labels are represented by JSON nulls.
+- `GET /risk` returns a precomputed demo prediction. For example, `GET /risk?date=2026-11-06&model=hybridsn` selects the earlier date and HybridSN.
+- `GET /risk/inference` runs the selected model on a registered GeoTIFF. Both risk endpoints accept `model=spectral-transformer` or `model=hybridsn`, and default to SpectralTransformer and the latest acquisition. Each model uses its checkpoint's preprocessing and threshold. The response uses row-major probabilities and labels, WGS 84 pixel corners, projected pixel area in square metres, and a spectral composite. Missing predictions and unavailable labels are represented by JSON nulls.
 
 The inference API uses the generated demo rasters by default. To register a field, set `TERRASPECTRA_ACQUISITIONS` before starting FastAPI to a JSON manifest such as `{"field":"North field","rasters":{"2026-11-06":"rasters/north-2026-11-06.tif"}}`. Paths are relative to the manifest or absolute. Use reflectance scaled to 0–1, a projected CRS, and a comma-separated `wavelengths_nm` GeoTIFF tag with one value per band. The saved model requires its training wavelengths to match unambiguously. The registered catalog supplies no ground-truth labels. The checkpoint was trained on synthetic spectra, so registered farm predictions are experimental pending independent validation.

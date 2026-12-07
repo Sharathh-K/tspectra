@@ -1,4 +1,4 @@
-"""Generate earlier synthetic acquisitions on the original mock farm grid."""
+"""Generate earlier synthetic acquisitions and the HybridSN comparison scenes."""
 import json
 
 import numpy as np
@@ -6,8 +6,8 @@ import rasterio
 import torch
 
 from .io import MOCK, ROOT, SCENE_DATE, make_scene
-from .models import load_spectral_transformer
-from .preprocess import spectral_predict
+from .models import load_hybridsn_mock, load_spectral_transformer
+from .preprocess import spectral_predict, tile_predict
 
 
 def generate_timeline():
@@ -40,7 +40,20 @@ def generate_timeline():
         scene = make_scene(prediction, threshold, raster=raster, label_raster=label_raster, date=date)
         (public / f"risk-{date}.json").write_text(json.dumps(scene, separators=(",", ":")) + "\n",
                                                   encoding="utf-8")
-    (public / "acquisitions.json").write_text(json.dumps([*stages, SCENE_DATE], indent=2) + "\n",
+    dates = [*stages, SCENE_DATE]
+    model, checkpoint = load_hybridsn_mock(ROOT / "models/hybridsn_mock.pt")
+    threshold = torch.tensor(checkpoint["threshold_logit"]).sigmoid().item()
+    for date in dates:
+        suffix = "" if date == SCENE_DATE else f"_{date}"
+        raster = MOCK / f"mock_cube{suffix}.tif"
+        label_raster = MOCK / f"mock_labels{suffix}.tif"
+        prediction = tile_predict(raster, checkpoint, model=model)
+        scene = make_scene(prediction, threshold, raster=raster, label_raster=label_raster,
+                           date=date, model_name="HybridSN")
+        (public / f"risk-hybridsn-{date}.json").write_text(
+            json.dumps(scene, separators=(",", ":")) + "\n", encoding="utf-8"
+        )
+    (public / "acquisitions.json").write_text(json.dumps(dates, indent=2) + "\n",
                                              encoding="utf-8")
 
 

@@ -45,7 +45,8 @@ def read_labels(src, path):
 
 def make_scene(probabilities, threshold, *, raster=MOCK / "mock_cube.tif",
                label_raster=MOCK / "mock_labels.tif", date=SCENE_DATE,
-               field="Mock farm", source="Synthetic stress labels", precision=None):
+               field="Mock farm", source="Synthetic stress labels", precision=None,
+               model_name="SpectralTransformer"):
     with rasterio.open(raster) as src:
         if src.crs is None or not src.crs.is_projected:
             raise ValueError("The raster must use a projected CRS to calculate pixel area.")
@@ -88,7 +89,7 @@ def make_scene(probabilities, threshold, *, raster=MOCK / "mock_cube.tif",
             "pixel_area_m2": pixel_area,
             "corners": corners, "labels": labels,
             "threshold": threshold,
-            "model": {"name": "SpectralTransformer", "trained_on": "Synthetic mock farm spectra"},
+            "model": {"name": model_name, "trained_on": "Synthetic mock farm spectra"},
             "probabilities": [next(values) if ok else None for ok in observed.flat],
             "image": "data:image/png;base64," + base64.b64encode(image.getvalue()).decode("ascii"),
         }

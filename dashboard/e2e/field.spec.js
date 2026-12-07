@@ -112,6 +112,42 @@ test('switches the rendered heatmap, acreage and stress zones across three dates
   }
 });
 
+test('compares models on the same date and keeps the inspected pixel', async ({page}) => {
+  const hybrid = JSON.parse(readFileSync(new URL('../public/mock/risk-hybridsn-2026-11-13.json', import.meta.url)));
+  await page.goto('/');
+  const timeline = page.getByRole('region', {name:'Field timeline'});
+  const model = page.getByRole('combobox', {name:'Model', exact:true});
+  const zones = page.getByRole('group', {name:'Flagged zones'});
+  const inspector = page.locator('aside [aria-live]');
+  const canvas = page.getByRole('region', {name:'Interactive farm map'}).locator('canvas').first();
+  await expect(model).toHaveValue('spectral-transformer');
+  await expect(page.getByText('21 predicted flagged pixels · 4.67 acres')).toBeVisible();
+  await zones.getByRole('button').first().click();
+  const location = await inspector.getByText(/Row \d+ · Column \d+/).innerText();
+  await frame(page);
+  const spectralMap = await canvas.screenshot();
+
+  await model.selectOption('hybridsn');
+  await expect(page.getByText('87 predicted flagged pixels · 19.35 acres')).toBeVisible();
+  await expect(page.getByText('21 true positives · 66 false alarms · 0 misses', {exact:false})).toBeVisible();
+  await expect(timeline.locator('time')).toHaveAttribute('datetime', '2026-11-13');
+  await expect(zones.getByRole('button').first()).toContainText('75 pixels · 16.68 acres');
+  const [pixel, row, col] = location.match(/Row (\d+) · Column (\d+)/);
+  await expect(inspector).toContainText(pixel);
+  await expect(inspector).toContainText((100 * hybrid.probabilities[Number(row) * hybrid.width + Number(col)])
+    .toFixed(2) + '%');
+  await expect.poll(async () => { await frame(page); return (await canvas.screenshot()).equals(spectralMap); }).toBe(false);
+
+  await timeline.getByRole('slider').press('Home');
+  await expect(timeline.locator('time')).toHaveAttribute('datetime', '2026-11-06');
+  await expect(model).toHaveValue('hybridsn');
+  await expect(page.getByText('51 predicted flagged pixels · 11.34 acres')).toBeVisible();
+  await model.selectOption('spectral-transformer');
+  await expect(page.getByText('5 predicted flagged pixels · 1.11 acres')).toBeVisible();
+  await expect(timeline.locator('time')).toHaveAttribute('datetime', '2026-11-06');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test('uses clean text, navigates field sections and remembers the selected theme', async ({page}, info) => {
   await page.goto('/');
   await expect(page.getByText('67 \u00d7 67')).toBeVisible();

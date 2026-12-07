@@ -32,6 +32,7 @@ class RiskAPI(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.json(), fixture)
             self.assertEqual((await client.get("/risk?date=2000-01-01")).status_code, 404)
             self.assertEqual((await client.get("/risk?date=invalid")).status_code, 422)
+            self.assertEqual((await client.get("/risk?model=unknown")).status_code, 422)
 
     async def test_demo_timeline_preserves_grid_and_changes_acreage(self):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
@@ -57,6 +58,24 @@ class RiskAPI(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(detections, [(5, 0, 0), (13, 0, 0), (21, 0, 0)])
             self.assertEqual(acres, [1.11, 2.89, 4.67])
 
+    async def test_hybridsn_demos_use_same_acquisition_grids(self):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            for date, flagged_count in (("2026-11-06", 51), ("2026-11-10", 73), ("2026-11-13", 87)):
+                response = await client.get("/risk", params={"date": date, "model": "hybridsn"})
+                scene = response.raise_for_status().json()
+                baseline = (await client.get("/risk", params={"date": date})).raise_for_status().json()
+                self.assertEqual(scene["date"], date)
+                self.assertEqual(scene["model"]["name"], "HybridSN")
+                for key in ("field", "labels", "corners", "pixel_area_m2"):
+                    self.assertEqual(scene[key], baseline[key])
+                flags = np.asarray(scene["probabilities"]) >= scene["threshold"]
+                self.assertEqual(np.count_nonzero(flags), flagged_count)
+                if date == "2026-11-13":
+                    healthy = np.asarray(scene["labels"]) == 0
+                    self.assertEqual(np.count_nonzero(flags & healthy), 66)
+            latest = (await client.get("/risk?model=hybridsn")).raise_for_status().json()
+            self.assertEqual(latest, scene)
+
     @unittest.skipUnless(WEIGHTS.exists() and (MOCK / "mock_cube.tif").exists(),
                          "Regenerate the GeoTIFF and SpectralTransformer checkpoint with notebooks 02–04 and 09.")
     async def test_live_spectral_risk_matches_dashboard_fixture(self):
@@ -75,6 +94,19 @@ class RiskAPI(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(scene["corners"], fixture["corners"])
         self.assertEqual(scene["labels"], fixture["labels"])
         self.assertEqual(scene["pixel_area_m2"], 900)
+
+    @unittest.skipUnless((ROOT / "models/hybridsn_mock.pt").exists()
+                         and (MOCK / "mock_cube.tif").exists() and (MOCK / "mock_labels.tif").exists(),
+                         "Regenerate the GeoTIFF and HybridSN checkpoint with notebooks 02–06.")
+    async def test_live_hybridsn_matches_dashboard_fixture(self):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            scene = (await client.get("/risk/inference?model=hybridsn")).raise_for_status().json()
+            fixture = (await client.get("/risk?model=hybridsn")).raise_for_status().json()
+            self.assertEqual((await client.get("/risk/inference?model=unknown")).status_code, 422)
+        self.assertEqual(scene["model"]["name"], "HybridSN")
+        for key in ("date", "corners", "labels", "threshold"):
+            self.assertEqual(scene[key], fixture[key])
+        np.testing.assert_allclose(scene["probabilities"], fixture["probabilities"], atol=1e-5, rtol=0)
 
     @unittest.skipUnless(WEIGHTS.exists() and (MOCK / "mock_cube.tif").exists(),
                          "Regenerate the GeoTIFF and SpectralTransformer checkpoint with notebooks 02–04 and 09.")

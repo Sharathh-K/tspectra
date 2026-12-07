@@ -11,7 +11,7 @@ export default function Timeline({ acquisitions, date, scene, error, selectDate 
   const shown = scene ? acquisitions.find(acquisition => acquisition.date === scene.date) : acquisitions[index];
   return <section className="timeline" aria-label="Field timeline">
     <div className="timeline-heading">
-      <label htmlFor={acquisitions.length > 1 ? 'acquisition' : undefined}>Acquisition date</label>
+      {acquisitions.length > 1 ? <label htmlFor="acquisition">Acquisition date</label> : <span>Acquisition date</span>}
       <div><time dateTime={shown.date}>{format(shown.date)}</time> {shown.demo && <span className="pill">Synthetic demo data</span>}</div>
     </div>
     {acquisitions.length > 1 && <>

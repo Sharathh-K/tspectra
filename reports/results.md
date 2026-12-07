@@ -24,13 +24,13 @@ Both models found all 13 stressed centres. The two regions include parts of the 
 
 The UTM grid has 30 × 30 m pixels, so the affine determinant gives 900 m² per pixel. At-risk acreage is the number of valid pixels at or above the threshold multiplied by 900 m² and divided by 4,046.8564224 m² per acre. The 67 × 67 raster footprint is **998.33 acres**. Sum zone areas before rounding to reconcile them with the field total. Pixels without predictions contribute neither to flagged zones nor to the area with predictions.
 
-The dashboard and API serve the SpectralTransformer at its saved probability threshold of 0.5. The exported synthetic acquisitions scored as follows.
+The dashboard and API default to the SpectralTransformer at its saved probability threshold of 0.5. Its exported synthetic acquisitions scored as follows.
 
 - **2026-11-06** had 5 true positives, 0 false positives, and 0 false negatives across **1.11 flagged acres**.
 - **2026-11-10** had 13 true positives, 0 false positives, and 0 false negatives across **2.89 flagged acres**.
 - **2026-11-13** had 21 true positives, 0 false positives, and 0 false negatives across **4.67 flagged acres**.
 
-The previous HybridSN export flagged 87 pixels on November 13, including 66 healthy pixels. Its 9 × 9 patches let neighbouring stressed spectra influence the predicted class of a healthy centre.
+The HybridSN comparison flagged 87 pixels on November 13, including 66 healthy pixels. Its 9 × 9 patches let neighbouring stressed spectra influence the predicted class of a healthy centre. Use the Field Map's model dropdown to compare predictions on the same date.
 
 All 4,489 dashboard cell centres matched the reference GeoTIFF within 0.000062 m after round-tripping the WGS 84 coordinates to UTM. The API also passed a coordinate and area test using a rotated, non-square grid in US survey feet. Surveyed coordinates for a real farm were unavailable. The stress data has no verified treatment or concentration measurements, so the dashboard reports generic stress zones.
 

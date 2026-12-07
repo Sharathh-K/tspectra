@@ -44,7 +44,7 @@ export default function Sidebar({ view, scene, grid, layers, toggle, selected, o
         <div><dt>Area with predictions</dt><dd>{acres(valid, scene.pixel_area_m2).toFixed(2)} acres</dd></div>
         <div><dt>Raster footprint</dt><dd>{acres(grid.cells.length, scene.pixel_area_m2).toFixed(2)} acres</dd></div>
       </dl>}
-      {view === 'field-summary' && <p>Model training data · {scene.model.trained_on}</p>}
+      {view === 'field-summary' && <p>{scene.model.name} · Trained on {scene.model.trained_on.toLowerCase()}</p>}
     </section>
     <section hidden={view !== 'field-map' && view !== 'map-layers'}><h2>Map layers</h2>
       {Object.entries({image:'Spectral composite',stress:'Stress grid',boundary:'Farm boundary'}).map(([key,label]) =>

@@ -91,3 +91,9 @@ footer{display:grid;grid-template-columns:repeat(4,1fr);padding:16px 0;margin-to
 .timeline-dates { color:var(--muted); font-size:.8rem }
 .timeline p,.scene-error { margin:6px 0 10px }
 .coverage-counts + p { margin-top:1rem }
+.map-heading { flex-wrap:wrap; gap:10px }
+.model-control { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px }
+.model-control label { color:var(--muted); font-size:.85rem }
+.model-control select { max-width:100%; min-height:36px; padding:5px 9px; color:var(--text); background:var(--summary); border:1px solid var(--line); border-radius:6px; font:inherit; font-size:.875rem; cursor:pointer }
+.model-control select:focus-visible { outline:3px solid #ef914d; outline-offset:3px }
+.model-control p { flex-basis:100%; font-size:.8rem }

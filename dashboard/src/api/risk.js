@@ -2,6 +2,9 @@ const inference = import.meta.env.MODE === 'inference';
 const apiMode = inference || import.meta.env.MODE === 'api';
 const apiBase = (import.meta.env.VITE_API_URL || (apiMode ? '/api' : '')).replace(/\/$/, '');
 
+export const defaultModel = 'spectral-transformer';
+export const modelOptions = { [defaultModel]: 'SpectralTransformer', hybridsn: 'HybridSN' };
+
 async function request(url, signal, label) {
   const response = await fetch(url, { signal });
   if (!response.ok) {
@@ -21,11 +24,22 @@ export async function fetchAcquisitions(signal) {
   return acquisitions;
 }
 
-export async function fetchScene(date, latest, signal) {
-  const path = apiBase
-    ? apiBase + (inference ? '/risk/inference' : '/risk') + (date === latest ? '' : '?date=' + date)
-    : date === latest ? '/mock/risk.json' : '/mock/risk-' + date + '.json';
+export async function fetchScene(date, latest, model, signal) {
+  let path;
+  if (apiBase) {
+    const query = new URLSearchParams();
+    if (date !== latest) query.set('date', date);
+    if (model !== defaultModel) query.set('model', model);
+    path = apiBase + (inference ? '/risk/inference' : '/risk') + (query.size ? '?' + query : '');
+  } else if (model === 'hybridsn') {
+    path = '/mock/risk-hybridsn-' + date + '.json';
+  } else {
+    path = date === latest ? '/mock/risk.json' : '/mock/risk-' + date + '.json';
+  }
   const scene = await request(path, signal, 'Scene');
+  if (scene.model?.name !== modelOptions[model]) {
+    throw new Error('The scene did not contain predictions from ' + modelOptions[model] + '.');
+  }
   if (scene.date !== date || scene.crs !== 'EPSG:4326' ||
       scene.labels?.length !== scene.width * scene.height ||
       scene.probabilities?.length !== scene.labels.length ||
