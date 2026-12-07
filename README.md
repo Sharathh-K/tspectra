@@ -1,24 +1,25 @@
 ﻿# TerraSpectra
 
-TerraSpectra is a hyperspectral crop-stress demo. A CPU-trained HybridSN classifies a synthetic farm pixel from its spectrum and its neighbors. Notebook 11 stitches the predictions into a georeferenced probability raster. FastAPI and the React dashboard serve the same exported scene.
+TerraSpectra is a hyperspectral crop-stress demo. The mock SpectralTransformer scores each pixel using its own spectrum. FastAPI loads `models/spectral_transformer_mock.pt` and returns WGS 84 pixel geometry and stress probabilities. The React dashboard also ships with predictions from that checkpoint for three synthetic acquisitions of the same field.
 
 ## Status and roadmap
 
 - [x] Read GeoTIFF and HDF5 cubes, mask invalid spectra, reduce bands with PCA and extract patches.
 - [x] Train a binary mock HybridSN, a spectral transformer and a PCA + random forest baseline.
 - [x] Compare spatial, spectral and fusion models on spatially grouped Indian Pines land-cover labels.
-- [x] Verify tiled CPU inference against the whole mock field, including tile seams, field edges and missing pixels.
+- [x] Verify tiled CPU inference against whole-raster inference on the mock field and a larger synthetic GeoTIFF.
 - [x] Display georeferenced probabilities, inspect pixels and group adjacent flagged pixels on a Deck.gl map.
-- [ ] Partial API integration. FastAPI serves a precomputed risk JSON. On-demand raster inference and GPU serving remain open.
-- [ ] Pretraining, weather-aware forecasting and validation against field scouting records.
+- [x] Serve SpectralTransformer predictions from GeoTIFFs on demand and through the precomputed demo API.
+- [x] Compare the two crop-stress checkpoints on the same synthetic holdout and verify date-specific acreage.
+- [ ] GPU serving, pretraining, weather-aware forecasting and independent field validation.
 
 ## Repository structure
 
 ```text
-api/                         FastAPI route, schema and contract / raster tests
+api/                         FastAPI routes, schemas and contract / raster tests
 dashboard/
   src/                       React views, Deck.gl layers, data fetching and styles
-  public/mock/risk.json       Standalone dashboard fixture
+  public/mock/                Standalone dashboard acquisitions
   test/                      Geometry and risk-analysis unit tests
   e2e/                       Desktop and mobile-width Playwright tests
 data/
@@ -27,26 +28,26 @@ data/
   processed/                 Generated PCA and probability rasters
 models/                      Local trained weights and ablation bundles
 notebooks/                   Experiments 01 through 11
-terraspectra/                 Model loading, preprocessing, tiled inference and JSON export
+terraspectra/                 Model loading, preprocessing, spectral and tiled inference, and JSON export
 reports/
   figures/                   Experiment and seam-check figures
   memory_audit.md             Training memory audit
-  results.md                  Indian Pines comparison
+  results.md                  Model comparisons, acreage and raster benchmark
 requirements.txt             Direct dependencies
 requirements-lock-windows.txt Original Windows environment snapshot
 ```
 
 ## Results
 
-On the 67 by 67 mock field, all 4,489 tiled classifications agreed with whole-field inference. The highest preliminary Indian Pines macro-F1 was 0.704 for Fusion. Notebook 10 includes a separate fixed-budget three-seed experiment. [Indian Pines results](reports/results.md) · [Training memory audit](reports/memory_audit.md) · [Tile seam check](reports/figures/tiling_seams.png)
+The SpectralTransformer reached F1 1.000 with zero false alarms on the 1,943-pixel synthetic holdout. HybridSN scored F1 0.306 on the same holdout. In whole-field inference, HybridSN flagged 66 healthy pixels around the 21-pixel stress spot. Its 9 × 9 input patches expose nearby healthy centres to stressed neighbours, creating a halo of false alarms. The SpectralTransformer scores each centre spectrum independently. The HybridSN benchmark still verifies that tiling matches whole-raster inference on all 71,823 valid pixels of the larger synthetic scene. [Results and benchmark](reports/results.md) · [Training memory audit](reports/memory_audit.md) · [Tile seam check](reports/figures/tiling_seams.png)
 
 ## Limitations
 
-The farm contains one synthetic stress spot. All model evaluations are within-scene, and adjacent Indian Pines blocks can belong to one field. Indian Pines provides land-cover labels. The project has used no real disease data, and a three-week warning lead time has yet to be demonstrated. The risk JSON is precomputed by notebook 11. It contains four-decimal probabilities, the model threshold, synthetic truth labels and geographic pixel corners.
+The three demo dates derive from one synthetic stress spot. Both crop-stress checkpoints were evaluated within the original synthetic scene, with parts of the same spot on each side of the training boundary. Indian Pines provides land-cover labels. Independent crop-stress labels, chemical measurements, and surveyed farm reference coordinates are unavailable. The project has yet to demonstrate a three-week warning lead time.
 
 ## Reproduce from a clean clone
 
-Use Python 3.14 and a Node.js version supported by Vite 7. Start in the repository root. The default dashboard and API can use the included fixtures immediately. To regenerate the ignored mock artifacts, run 02 (raster), 03 (HDF5), 04 (PCA), 06 (HybridSN) and 11 (tiled inference and export) in that order. The commands write executed notebook copies to a temporary directory while each kernel runs beside its source notebook.
+Use Python 3.14 and Node.js 22.12 or later. Start in the repository root. The default dashboard and demo API can use the included fixtures immediately. To regenerate the mock artifacts, run 02 (raster), 03 (HDF5), 04 (PCA), 06 (HybridSN), 09 (spectral transformer) and 11 (HybridSN tiling and SpectralTransformer export) in that order. Notebook 11 exports the latest risk scene, and `python -m terraspectra.demo` regenerates the two earlier dates. The commands write executed notebook copies to a temporary directory while each kernel runs beside its source notebook.
 
 ### PowerShell
 
@@ -56,10 +57,13 @@ py -3.14 -m venv .venv
 python -m pip install -r requirements.txt
 python -m ipykernel install --sys-prefix --name terraspectra
 $copies = New-Item -Type Directory -Path (Join-Path $env:TEMP ("terra-" + [guid]::NewGuid()))
-foreach ($id in '02_geotiff_mock_cube','03_hdf5_load_cube','04_preprocess_pca','06_hybridsn_mock_train','11_tiling_stitching') {
+foreach ($id in '02_geotiff_mock_cube','03_hdf5_load_cube','04_preprocess_pca','06_hybridsn_mock_train','09_spectral_transformer','11_tiling_stitching') {
     jupyter nbconvert --to notebook --execute "notebooks/$id.ipynb" --ExecutePreprocessor.kernel_name=terraspectra --output-dir $copies.FullName
     if ($LASTEXITCODE) { throw "Notebook failed: $id" }
 }
+python -m terraspectra.demo
+python -m terraspectra.evaluate
+python -m terraspectra.benchmark
 python -m unittest discover -s api/tests -v
 python -m uvicorn api.main:app --port 8000
 ```
@@ -72,9 +76,12 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m ipykernel install --sys-prefix --name terraspectra
 copies=$(mktemp -d)
-for id in 02_geotiff_mock_cube 03_hdf5_load_cube 04_preprocess_pca 06_hybridsn_mock_train 11_tiling_stitching; do
+for id in 02_geotiff_mock_cube 03_hdf5_load_cube 04_preprocess_pca 06_hybridsn_mock_train 09_spectral_transformer 11_tiling_stitching; do
   jupyter nbconvert --to notebook --execute "notebooks/$id.ipynb" --ExecutePreprocessor.kernel_name=terraspectra --output-dir "$copies" || break
 done
+python -m terraspectra.demo
+python -m terraspectra.evaluate
+python -m terraspectra.benchmark
 python -m unittest discover -s api/tests -v
 python -m uvicorn api.main:app --port 8000
 ```
@@ -88,9 +95,17 @@ With the API running, open a second terminal at the repository root. The same co
 ```sh
 cd dashboard
 npm ci
-npm run dev:api
+npm run dev:inference
 ```
 
-Open the Vite URL. The proxy forwards requests to FastAPI at port 8000. Use `npm run dev` for the bundled fixture. The API accepts `GET /risk` and `GET /risk?date=2026-11-13`. Satellite context is optional and uses a URL-restricted public `VITE_MAPBOX_TOKEN` in `dashboard/.env`. For dashboard verification, run `npm test`, `npm run build`, and, with Chrome installed, `npm run test:e2e`.
+Open the Vite URL. In `dev:inference` mode, each date selection calls FastAPI for live SpectralTransformer predictions. This mode requires the checkpoint and acquisition GeoTIFFs. Use `npm run dev` for the bundled demo or `npm run dev:api` for precomputed scenes served by FastAPI. Vite proxies `/api` to port 8000. Set `TERRASPECTRA_API_ORIGIN` for a different local API origin. Use `npm run build` for the standalone production bundle, or `npm run build -- --mode inference` and serve FastAPI under the same origin at `/api` for live inference. For verification, run `npm test` and `npm run test:e2e` with Chrome installed. Satellite context is optional and uses a URL-restricted public `VITE_MAPBOX_TOKEN` in `dashboard/.env`.
 
-The map colors each pixel by stress probability. The inspector shows its classification and synthetic truth. Field summary shows the ten-bin histogram and flagged zones. Selecting a zone inspects its highest-probability pixel.
+The timeline updates the heatmap, acreage, and flagged zones together. The inspector shows each pixel's coordinates, prediction, and synthetic truth when labels are available. The field summary includes a ten-bin histogram, area with predictions, and the raster footprint. Selecting a zone inspects its highest-probability pixel.
+
+## Raster API
+
+- `GET /acquisitions` lists the demo dates. `GET /acquisitions?source=inference` lists the dates available for inference.
+- `GET /risk` returns the latest precomputed SpectralTransformer scene. Use `GET /risk?date=2026-11-06` for a specific demo date.
+- `GET /risk/inference` runs the SpectralTransformer on the latest registered GeoTIFF. Pass `?date=2026-11-06` to select an acquisition. The model uses the checkpoint's wavelengths, band means and scales, and the sigmoid of its saved logit threshold. The response uses row-major probabilities and labels, WGS 84 pixel corners, projected pixel area in square metres, and a spectral composite. Missing predictions and unavailable labels are represented by JSON nulls.
+
+The inference API uses the generated demo rasters by default. To register a field, set `TERRASPECTRA_ACQUISITIONS` before starting FastAPI to a JSON manifest such as `{"field":"North field","rasters":{"2026-11-06":"rasters/north-2026-11-06.tif"}}`. Paths are relative to the manifest or absolute. Use reflectance scaled to 0–1, a projected CRS, and a comma-separated `wavelengths_nm` GeoTIFF tag with one value per band. The saved model requires its training wavelengths to match unambiguously. The registered catalog supplies no ground-truth labels. The checkpoint was trained on synthetic spectra, so registered farm predictions are experimental pending independent validation.

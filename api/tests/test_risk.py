@@ -13,19 +13,17 @@ from rasterio.warp import transform
 from rasterio.windows import Window
 
 from api.main import app, SCENE
-from terraspectra.models import load_hybridsn_mock
-from terraspectra.preprocess import full_predict
 
 ROOT = Path(__file__).resolve().parents[2]
 MOCK = ROOT / "data/mock"
-WEIGHTS = ROOT / "models/hybridsn_mock.pt"
+WEIGHTS = ROOT / "models/spectral_transformer_mock.pt"
 
 
 class RiskAPI(unittest.IsolatedAsyncioTestCase):
     async def test_dashboard_contract(self):
         fixture = json.loads((ROOT / "dashboard/public/mock/risk.json").read_bytes())
         self.assertEqual(len(fixture["probabilities"]), fixture["width"] * fixture["height"])
-        self.assertEqual(fixture["model"]["name"], "HybridSNMock")
+        self.assertEqual(fixture["model"], {"name": "SpectralTransformer", "trained_on": "Synthetic mock farm spectra"})
         self.assertTrue(all(p is None or 0 <= p <= 1 for p in fixture["probabilities"]))
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             for path in ("/risk", "/risk?date=" + fixture["date"]):
@@ -41,36 +39,45 @@ class RiskAPI(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([item["date"] for item in catalog], ["2026-11-06", "2026-11-10", "2026-11-13"])
             self.assertTrue(all(item["demo"] for item in catalog))
             latest = (await client.get("/risk")).json()
-            acres = []
+            acres, detections = [], []
             for acquisition in catalog:
                 response = await client.get("/risk", params={"date": acquisition["date"]})
                 self.assertEqual(response.status_code, 200)
                 scene = response.json()
                 self.assertEqual(scene["field"], latest["field"])
                 self.assertEqual(scene["corners"], latest["corners"])
-                flagged = sum(p is not None and p >= scene["threshold"] for p in scene["probabilities"])
-                acres.append(round(flagged * scene["pixel_area_m2"] / 4046.8564224, 2))
-            self.assertEqual(acres, [11.34, 16.23, 19.35])
+                self.assertEqual(scene["model"], latest["model"])
+                pixels = [(truth, p >= scene["threshold"]) for truth, p in
+                          zip(scene["labels"], scene["probabilities"], strict=True) if p is not None]
+                tp = sum(truth == 1 and flagged for truth, flagged in pixels)
+                fp = sum(truth == 0 and flagged for truth, flagged in pixels)
+                fn = sum(truth == 1 and not flagged for truth, flagged in pixels)
+                detections.append((tp, fp, fn))
+                acres.append(round((tp + fp) * scene["pixel_area_m2"] / 4046.8564224, 2))
+            self.assertEqual(detections, [(5, 0, 0), (13, 0, 0), (21, 0, 0)])
+            self.assertEqual(acres, [1.11, 2.89, 4.67])
 
     @unittest.skipUnless(WEIGHTS.exists() and (MOCK / "mock_cube.tif").exists(),
-                         "Regenerate the GeoTIFF and trained checkpoint with notebooks 02–06.")
-    async def test_live_risk_matches_whole_raster_model(self):
+                         "Regenerate the GeoTIFF and SpectralTransformer checkpoint with notebooks 02–04 and 09.")
+    async def test_live_spectral_risk_matches_dashboard_fixture(self):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             response = await client.get("/risk/inference")
             self.assertEqual(response.status_code, 200, response.text[:200])
             self.assertEqual((await client.get("/risk/inference?date=2000-01-01")).status_code, 404)
         scene = response.json()
-        _, checkpoint = load_hybridsn_mock(WEIGHTS)
-        reference = full_predict(MOCK / "mock_cube.tif", checkpoint)
-        predicted = np.array(scene["probabilities"]).reshape(reference.shape)
-        np.testing.assert_allclose(predicted, reference, atol=1e-5, rtol=0)
         fixture = json.loads(SCENE.read_bytes())
+        self.assertEqual(scene["model"], fixture["model"])
+        self.assertEqual(scene["threshold"], fixture["threshold"])
+        predicted = np.asarray(scene["probabilities"])
+        exported = np.asarray(fixture["probabilities"])
+        np.testing.assert_allclose(predicted, exported, atol=5e-5, rtol=0)
+        np.testing.assert_array_equal(predicted >= scene["threshold"], exported >= fixture["threshold"])
         self.assertEqual(scene["corners"], fixture["corners"])
         self.assertEqual(scene["labels"], fixture["labels"])
         self.assertEqual(scene["pixel_area_m2"], 900)
 
     @unittest.skipUnless(WEIGHTS.exists() and (MOCK / "mock_cube.tif").exists(),
-                         "Regenerate the GeoTIFF and trained checkpoint with notebooks 02–06.")
+                         "Regenerate the GeoTIFF and SpectralTransformer checkpoint with notebooks 02–04 and 09.")
     async def test_registered_raster_with_nodata_and_no_truth_labels(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)
@@ -116,12 +123,12 @@ class RasterAlignment(unittest.TestCase):
             np.testing.assert_array_equal(scene["labels"], src.read(1).ravel())
             corners = np.asarray(scene["corners"]).reshape(h+1, w+1, 2)
             rows, cols = np.indices((h+1, w+1))
-            expected = src.transform * (cols.ravel(), rows.ravel())
+            expected = src.transform @ (cols.ravel(), rows.ravel())
             actual = transform("EPSG:4326", src.crs, *corners.reshape(-1, 2).T)
             np.testing.assert_allclose(actual, expected, atol=0.001, rtol=0)
             centres = (corners[:-1,:-1] + corners[:-1,1:] + corners[1:,1:] + corners[1:,:-1]) / 4
             rows, cols = np.indices((h, w))
-            expected = src.transform * (cols.ravel()+0.5, rows.ravel()+0.5)
+            expected = src.transform @ (cols.ravel()+0.5, rows.ravel()+0.5)
             actual = transform("EPSG:4326", src.crs, *centres.reshape(-1, 2).T)
             errors = np.hypot(np.subtract(actual[0],expected[0]),np.subtract(actual[1],expected[1]))
             self.assertLess(errors.max(), 0.001)

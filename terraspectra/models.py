@@ -77,3 +77,15 @@ def restore_model(checkpoint):
 def load_hybridsn_mock(path):
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     return restore_model(checkpoint), checkpoint
+
+
+def restore_spectral_transformer(checkpoint):
+    torch.set_num_threads(min(4, torch.get_num_threads()))
+    model = SpectralTransformer(checkpoint["wavelengths_nm"], checkpoint["width"], checkpoint["heads"])
+    model.load_state_dict(checkpoint["state_dict"])
+    return model.eval()
+
+
+def load_spectral_transformer(path):
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    return restore_spectral_transformer(checkpoint), checkpoint

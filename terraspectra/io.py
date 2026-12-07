@@ -63,7 +63,7 @@ def make_scene(probabilities, threshold, *, raster=MOCK / "mock_cube.tif",
             raise ValueError("The raster transform must have a positive pixel area.")
         # True pixel edges include the final row and column of vertices.
         rows, cols = np.indices((height + 1, width + 1))
-        east, north = affine * (cols.ravel(), rows.ravel())
+        east, north = affine @ (cols.ravel(), rows.ravel())
         lon, lat = transform(src.crs, "EPSG:4326", east, north)
         corners = np.column_stack((lon, lat)).round(9).tolist()
 
@@ -88,7 +88,7 @@ def make_scene(probabilities, threshold, *, raster=MOCK / "mock_cube.tif",
             "pixel_area_m2": pixel_area,
             "corners": corners, "labels": labels,
             "threshold": threshold,
-            "model": {"name": "HybridSNMock", "trained_on": "Synthetic mock farm spectra"},
+            "model": {"name": "SpectralTransformer", "trained_on": "Synthetic mock farm spectra"},
             "probabilities": [next(values) if ok else None for ok in observed.flat],
             "image": "data:image/png;base64," + base64.b64encode(image.getvalue()).decode("ascii"),
         }
@@ -102,11 +102,15 @@ def export_risk(probabilities, threshold):
         print(path.relative_to(ROOT))
 
 
-if __name__ == "__main__":
+def export_transformer_risk():
     import torch
-    from .models import load_hybridsn_mock
-    from .preprocess import tile_predict
+    from .models import load_spectral_transformer
+    from .preprocess import spectral_predict
 
-    _, checkpoint = load_hybridsn_mock(ROOT / "models/hybridsn_mock.pt")
-    export_risk(tile_predict(MOCK / "mock_cube.tif", checkpoint),
-                torch.sigmoid(torch.tensor(checkpoint["threshold_logit"])).item())
+    model, checkpoint = load_spectral_transformer(ROOT / "models/spectral_transformer_mock.pt")
+    threshold = torch.tensor(checkpoint["threshold_logit"]).sigmoid().item()
+    export_risk(spectral_predict(MOCK / "mock_cube.tif", checkpoint, model=model), threshold)
+
+
+if __name__ == "__main__":
+    export_transformer_risk()

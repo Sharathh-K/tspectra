@@ -1,18 +1,18 @@
-"""CPU inference using the mock HybridSN training transform."""
+"""CPU inference for the mock hyperspectral models."""
 import numpy as np
 import rasterio
 import torch
 from numpy.lib.stride_tricks import sliding_window_view
 from rasterio.windows import Window
 
-from .models import restore_model
+from .models import restore_model, restore_spectral_transformer
 
 
 def select_bands(src, checkpoint):
     waves = raster_wavelengths(src)
     expected = checkpoint["wavelengths_nm"].numpy()
     matches = np.isclose(expected[:, None], waves, atol=0.0051, rtol=0)
-    if waves.size != src.count or not (matches.sum(axis=1) == 1).all():
+    if not (matches.sum(axis=1) == 1).all():
         raise ValueError("Raster bands do not uniquely match the model wavelengths.")
     indices = matches.argmax(axis=1)
     if len(np.unique(indices)) != len(expected):
@@ -23,7 +23,7 @@ def select_bands(src, checkpoint):
 def raster_wavelengths(src):
     waves = np.fromstring(src.tags().get("wavelengths_nm", ""), sep=",")
     if waves.size != src.count or not np.isfinite(waves).all():
-        raise ValueError("The raster must have one wavelength_nm value per band in its wavelengths_nm tag.")
+        raise ValueError("The wavelengths_nm raster tag must contain one wavelength per band.")
     return waves
 
 
@@ -115,3 +115,25 @@ def full_predict(scene_path, checkpoint, batch_size=64, *, window=None):
                                  select_bands(src, checkpoint), checkpoint)
     padded = np.pad(scores, ((r, r), (r, r), (0, 0)), mode="reflect")
     return probabilities(padded, valid, model, patch, batch_size)
+
+
+@torch.inference_mode()
+def spectral_predict(scene_path, checkpoint, model=None, batch_size=256):
+    """Predict one probability per valid pixel with the saved spectral transform."""
+    if batch_size < 1:
+        raise ValueError("Batch size must be positive.")
+    if model is None:
+        model = restore_spectral_transformer(checkpoint)
+    mean, scale = checkpoint["band_mean"], checkpoint["band_scale"]
+    with rasterio.open(scene_path) as src:
+        bands = select_bands(src, checkpoint)
+        result = np.full(src.shape, -9999, dtype=np.float32)
+        for window in core_windows(*src.shape, (128, 128)):
+            spectra, valid = read_spectra(src, window, bands)
+            rows, cols = np.nonzero(valid)
+            output = result[window.toslices()]
+            for start in range(0, len(spectra), batch_size):
+                batch = slice(start, start + batch_size)
+                scaled = (torch.from_numpy(spectra[batch]) - mean) / scale
+                output[rows[batch], cols[batch]] = model(scaled.float()).sigmoid().cpu().numpy()
+    return result

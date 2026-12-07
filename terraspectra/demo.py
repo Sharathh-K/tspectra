@@ -6,8 +6,8 @@ import rasterio
 import torch
 
 from .io import MOCK, ROOT, SCENE_DATE, make_scene
-from .models import load_hybridsn_mock
-from .preprocess import tile_predict
+from .models import load_spectral_transformer
+from .preprocess import spectral_predict
 
 
 def generate_timeline():
@@ -21,7 +21,7 @@ def generate_timeline():
     distance = np.hypot(row - row.mean(), col - col.mean())
     # Take replacement healthy spectra from the same rows, outside the simulated spot.
     assert (labels[row, col + 15] == 0).all()
-    model, checkpoint = load_hybridsn_mock(ROOT / "models/hybridsn_mock.pt")
+    model, checkpoint = load_spectral_transformer(ROOT / "models/spectral_transformer_mock.pt")
     threshold = torch.tensor(checkpoint["threshold_logit"]).sigmoid().item()
     for date, radius in stages.items():
         replace = distance > radius
@@ -36,7 +36,7 @@ def generate_timeline():
             dst.write(earlier)
         with rasterio.open(label_raster, "w", **label_profile) as dst:
             dst.write(truth, 1)
-        prediction = tile_predict(raster, checkpoint, model=model)
+        prediction = spectral_predict(raster, checkpoint, model=model)
         scene = make_scene(prediction, threshold, raster=raster, label_raster=label_raster, date=date)
         (public / f"risk-{date}.json").write_text(json.dumps(scene, separators=(",", ":")) + "\n",
                                                   encoding="utf-8")
