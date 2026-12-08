@@ -1,0 +1,9 @@
+numpy>=2.0
+rasterio
+scikit-learn
+matplotlib
+torch
+fastapi
+uvicorn
+python-multipart
+psutil
