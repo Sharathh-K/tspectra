@@ -173,14 +173,4 @@ Use the printed local URL. The diagram works immediately. Add your public Mapbox
 token in `.env.local` as described in the README to use satellite tiles. The token
 is not required to see the heatmap controls or measured model results.
 
-## What to say in your internship review
 
-“I built a small hybrid 3D–2D CNN and trained it using the Week 1 PCA arrays. I kept
-the labelled validation split separate and compared against logistic regression.
-The results are modest and show that Health and Rust need better discrimination.
-I saved the model, preprocessing recipe, predictions and training metrics. I also
-implemented a clickable, filterable heatmap from mock JSON, with matching diagram
-and geographic renderers. The map cells are explicitly simulated and are independent
-of the image predictions. Week 3 will investigate whether attention helps.”
-
-See `WEEK_2_VALIDATION.md` for measured runtime, memory, checks and remaining limits.

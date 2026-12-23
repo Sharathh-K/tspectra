@@ -111,14 +111,6 @@ A public Mapbox access token is required for satellite tiles. Without one, the a
 shows an explicit setup placeholder. This is not a substitute satellite map. The
 dashboard's image counts and PCA variance come from the actual preparation report.
 
-## How to explain this in your internship review
-
-“I inspected the downloaded files before coding. The dataset has 125 spectral bands,
-600 labelled patches and 300 unlabelled patches. I created a repeatable labelled
-development split, fitted scaling and PCA on training pixels only, and saved reusable
-transformations and compact arrays. I also built a React map scaffold with a Mapbox
-basemap and a synchronized Deck.gl demonstration boundary. The map does not claim to
-geolocate the competition patches. Disease training is the next step.”
 
 ## Week 1 completion checklist
 
