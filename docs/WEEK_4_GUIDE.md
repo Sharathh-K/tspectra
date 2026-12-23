@@ -119,8 +119,3 @@ PYTHONPATH=src python -m terraspectra.week4_demo
 
 Read [the delivery record](WEEK_4_RESULTS.md) for actual examples and verification limits.
 
-## Mentor handoff
-
-Say: “I exposed the trained classifier through a local API, processed compatible TIFFs window by window, and stitched patch scores back to a raster with the original dimensions. I demonstrated timeline controls using labelled synthetic stages because the dataset cannot establish a real history.”
-
-The remaining unsupported claims are unchanged: chemical diagnosis, validated real-farm disease maps, three-week early forecasting, pixel segmentation and high-throughput GPU inference.
